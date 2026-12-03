@@ -37,6 +37,21 @@ return [
 
     /*
     |--------------------------------------------------------------------------
+    | Absolute Session Lifetime
+    |--------------------------------------------------------------------------
+    |
+    | 'lifetime' above is an *idle* timeout: it resets on every request, so a
+    | user who is active every day would never be signed out. This is a hard
+    | ceiling in minutes, measured from the moment of login, after which the
+    | user must sign in again. Set to 0 to disable. Enforced by
+    | App\Http\Middleware\JwtMiddleware.
+    |
+    */
+
+    'absolute_lifetime' => env('SESSION_ABSOLUTE_LIFETIME', 720),
+
+    /*
+    |--------------------------------------------------------------------------
     | Session Encryption
     |--------------------------------------------------------------------------
     |

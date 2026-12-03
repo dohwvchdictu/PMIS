@@ -3,14 +3,13 @@
 namespace App\Livewire;
 
 use App\Models\User;
-use Illuminate\Support\Facades\Http;
-use Illuminate\Support\Facades\Storage;
+use App\Services\ApiService;
+use App\Support\EmployeePhoto;
+use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\Hash;
 use Livewire\Attributes\Layout;
 use Livewire\Attributes\Title;
 use Livewire\Component;
-use App\Services\ApiService;
-use Illuminate\Support\Facades\Auth;
-use Illuminate\Support\Facades\Hash;
 
 #[Title('Login | PMIS')]
 class LoginPage extends Component
@@ -43,19 +42,22 @@ class LoginPage extends Component
             ->first();
 
         if ($localUser && Hash::check($this->password, $localUser->password)) {
-            return $this->handleLocalLogin($localUser, $credentials);
+            return $this->handleLocalLogin($localUser);
         }
 
         // Continue with API authentication
         $response = $apiService->login($credentials);
 
-        if (!isset($response['statusCode']) || $response['statusCode'] != 200) {
-            $this->errorMessage = $response['message'] ?? 'Invalid credentials';
+        if (!($response['success'] ?? false)) {
+            $this->errorMessage = $response['api_message'] ?? $response['message'] ?? 'Invalid credentials';
             return;
         }
 
+        $data = $response['data'];
+        $employee = $data['employee'];
+
         // Get API employee id
-        $apiEmployeeId = $response['employee']['id'] ?? null;
+        $apiEmployeeId = $employee['id'] ?? null;
         $user = null;
 
         if ($apiEmployeeId) {
@@ -64,7 +66,7 @@ class LoginPage extends Component
 
             // If the user does not exist, create them with a default role
             if (!$user) {
-                $employeeData = $response['employee'];
+                $employeeData = $employee;
 
                 // Create user WITHOUT triggering audit events (no authenticated user yet)
                 $user = User::withoutEvents(function () use ($apiEmployeeId, $employeeData) {
@@ -89,48 +91,25 @@ class LoginPage extends Component
             return;
         }
 
-        // Store JWT for API requests
+        // Keep the HRIS identity for this session. The password is never
+        // stored (security hotfix 2026-12).
+        $token = $data['token'] ?? null;
+
         session([
-            'jwt_token' => $response['token'] ?? null,
-            'roleName' => $response['roleName'] ?? null,
-            'user' => $response['employee'] ?? null,
+            'jwt_token' => $token,
+            'roleName' => $data['roleName'] ?? null,
+            'user' => $employee,
             'token_created_at' => time(),
-            'login_credentials' => $credentials,
         ]);
 
-        // After successful login, handle the photo
-        $photoUrl = $response['employee']['photoUrl'] ?? null;
-        $employeeId = $response['employee']['id'] ?? null;
+        // Show the cached photo straight away, and refresh the cached copy
+        // after the response has been sent: the token is only valid for about
+        // five minutes and is used for nothing else.
+        session(['user_photo' => EmployeePhoto::cachedUrl($employee) ?? asset('storage/employees/default.png')]);
 
-        // Clear any previously cached copies so we always get the latest
-        if ($employeeId) {
-            Storage::disk('public')->delete([
-                'employees/' . $employeeId . '.jpg',
-                'photos/' . $employeeId,
-            ]);
-        }
-
-        if ($photoUrl && $employeeId) {
-            try {
-                $res = Http::withHeaders([
-                    'Authorization' => 'Bearer ' . ($response['token'] ?? ''),
-                ])->get($photoUrl);
-
-                if ($res->successful()) {
-                    $contents = $res->body();
-                    $filename = 'employees/' . $employeeId . '.jpg';
-
-                    Storage::disk('public')->put($filename, $contents);
-                    session(['user_photo' => asset('storage/' . $filename)]);
-                } else {
-                    session(['user_photo' => asset('storage/employees/default.png')]);
-                }
-            } catch (\Exception $e) {
-                session(['user_photo' => asset('storage/employees/default.png')]);
-            }
-        } else {
-            session(['user_photo' => asset('storage/employees/default.png')]);
-        }
+        app()->terminating(function () use ($employee, $token) {
+            EmployeePhoto::cache($employee, $token, refresh: true);
+        });
 
         return redirect()->route('dashboard');
     }
@@ -138,7 +117,7 @@ class LoginPage extends Component
     /**
      * Handle login for local database users (no API check)
      */
-    protected function handleLocalLogin($user, $credentials)
+    protected function handleLocalLogin($user)
     {
         Auth::login($user);
 
@@ -153,7 +132,6 @@ class LoginPage extends Component
                 'email' => $user->email,
             ],
             'token_created_at' => time(),
-            'login_credentials' => $credentials,
             'user_photo' => asset('storage/employees/default.png'),
         ]);
 

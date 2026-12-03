@@ -2,8 +2,8 @@
 
 namespace App\Livewire\Partials;
 
+use App\Support\EmployeePhoto;
 use Livewire\Component;
-use App\Services\ApiService;
 
 class Navbar extends Component
 {
@@ -14,13 +14,11 @@ class Navbar extends Component
     {
         $this->user = session('user');
 
-        if (is_array($this->user)) {
-            $apiService = new ApiService();
-            $this->userPhoto = $apiService->fetchUserPhoto($this->user)
-                ?? asset('storage/employees/default.png');
-        } else {
-            $this->userPhoto = asset('storage/employees/default.png');
-        }
+        // Read the photo that was cached at login from disk. This used to call
+        // HRIS (and silently log in again with the stored password) on every
+        // page render.
+        $this->userPhoto = (is_array($this->user) ? EmployeePhoto::cachedUrl($this->user) : null)
+            ?? asset('storage/employees/default.png');
 
         session(['user_photo' => $this->userPhoto]);
     }
